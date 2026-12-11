@@ -1,0 +1,23 @@
+name: Tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # yfinance is stubbed in the tests, so they run offline with no keys
+      - run: pip install pandas numpy pytest
+      # plain pytest, not python -m pytest: -m puts the repo folder first on the path,
+      # and this repo's calendar.py then hides the stdlib module pytest itself imports
+      - run: pytest tests -q

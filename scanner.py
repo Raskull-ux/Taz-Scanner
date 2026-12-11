@@ -56,6 +56,7 @@ TOUCH_TOL = 0.0025         # 0.25% of price counts as touching the SMA
 AWAY_TOL = 0.005           # SMA must be >0.5% outside the bar range to be "away"
 VOL_LOOKBACK = 20          # bars for average volume
 VOL_MULTIPLE = 2.0         # volume >= 2x average = spike
+MIN_DATA_SHARE = 0.5       # fewer tickers than this with data = the data source failed
 
 
 # --------------------------------------------------------------------------- #
@@ -76,6 +77,10 @@ def fetch_batch(symbols: list[str], interval: str, period: str) -> dict[str, pd.
     for sym in symbols:
         try:
             df = raw if single else raw[sym]
+            # Newer yfinance keeps the (ticker, field) column layout even for a
+            # one-symbol batch, so pull the symbol out when it is there.
+            if single and isinstance(df.columns, pd.MultiIndex):
+                df = df[sym] if sym in df.columns.get_level_values(0) else df.droplevel(0, axis=1)
             df = df.dropna(subset=["Open", "High", "Low", "Close"])
             if not df.empty:
                 out[sym] = df[["Open", "High", "Low", "Close", "Volume"]]
@@ -101,8 +106,11 @@ def drop_forming_bar(df: pd.DataFrame, timeframe: str) -> pd.DataFrame:
     now = datetime.now(ET)
     last = df.index[-1]
     if timeframe == "daily":
-        last_day = last.tz_localize("UTC").tz_convert(ET).date() if last.tzinfo is None \
-            else last.tz_convert(ET).date()
+        # Daily bars from yf.download come back as plain dates (midnight, no
+        # time zone). Treat them as New York dates. Reading them as UTC turned
+        # today's date into yesterday evening, so the half-built candle was
+        # never dropped and daily scans during market hours fired on it.
+        last_day = last.date() if last.tzinfo is None else last.tz_convert(ET).date()
         if last_day > now.date():
             return df.iloc[:-1]
         if last_day == now.date():
@@ -114,6 +122,12 @@ def drop_forming_bar(df: pd.DataFrame, timeframe: str) -> pd.DataFrame:
         minutes = TIMEFRAMES[timeframe]["minutes"]
         ts = last if last.tzinfo is not None else last.tz_localize("UTC").tz_convert(ET)
         ts = ts.tz_convert(ET)
+        # The last hourly bar of the session starts at 15:30 and only runs 30
+        # minutes, so it is finished once the close has settled.
+        if timeframe == "hourly" and ts.date() == now.date() \
+                and (ts.hour, ts.minute) == (15, 30) \
+                and now >= now.replace(hour=16, minute=5, second=0, microsecond=0):
+            return df
         if ts > now - timedelta(minutes=minutes):
             return df.iloc[:-1]
     return df
@@ -140,6 +154,15 @@ def _away_from_sma(row: pd.Series, sma: float) -> bool:
     return sma > row["High"] + tol or sma < row["Low"] - tol
 
 
+def _num(x) -> float:
+    """Float that treats missing values (None or NaN) as 0."""
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return 0.0
+    return 0.0 if v != v else v
+
+
 def detect(df: pd.DataFrame, symbol: str, timeframe: str) -> list[dict]:
     signals: list[dict] = []
     if len(df) < 61:  # need 50-bar SMA + 10-bar fresh lookback + margin
@@ -151,8 +174,8 @@ def detect(df: pd.DataFrame, symbol: str, timeframe: str) -> list[dict]:
     if hasattr(bar_time, "isoformat"):
         bar_time = bar_time.isoformat()
 
-    vol = float(row["Volume"] or 0)
-    avgvol = float(row["avgvol20"] or 0)
+    vol = _num(row["Volume"])
+    avgvol = _num(row["avgvol20"])
     vol_mult = round(vol / avgvol, 2) if avgvol > 0 else 0.0
 
     def base(sig: str, direction: str, detail: str) -> dict:
@@ -234,6 +257,12 @@ def detect(df: pd.DataFrame, symbol: str, timeframe: str) -> list[dict]:
 # --------------------------------------------------------------------------- #
 # main
 # --------------------------------------------------------------------------- #
+def data_ok(got: int, total: int) -> bool:
+    """yfinance fails quietly (rate limits, outages): every ticker just comes back empty.
+    That used to look exactly like a calm market with zero signals."""
+    return total == 0 or got >= MIN_DATA_SHARE * total
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="taz-scanner bearish signal scan")
     ap.add_argument("--timeframe", choices=sorted(TIMEFRAMES), required=True)
@@ -254,9 +283,11 @@ def main() -> int:
 
     cfg = TIMEFRAMES[args.timeframe]
     all_signals: list[dict] = []
+    got = 0
     for i in range(0, len(symbols), 60):
         batch = symbols[i:i + 60]
         frames = fetch_batch(batch, cfg["interval"], cfg["period"])
+        got += len(frames)
         for sym, df in frames.items():
             try:
                 if cfg.get("resample"):
@@ -270,7 +301,11 @@ def main() -> int:
 
     print(json.dumps(all_signals, indent=1))
     print(f"[info] {len(all_signals)} signals from {len(symbols)} tickers "
-          f"({args.timeframe})", file=sys.stderr)
+          f"({args.timeframe}); data for {got} of {len(symbols)}", file=sys.stderr)
+    if not data_ok(got, len(symbols)):
+        print(f"[error] only {got} of {len(symbols)} tickers returned data; "
+              f"the data source probably failed", file=sys.stderr)
+        return 2
     return 0
 
 

@@ -26,6 +26,7 @@ import argparse
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -133,12 +134,33 @@ def post_messages(messages: list[dict], webhook_id: str) -> None:
                      "User-Agent": "taz-scanner/1.0"},
             method="POST",
         )
+        _send(req)
+
+
+def _send(req, tries: int = 4, sleep=time.sleep) -> None:
+    """POST once, retrying rate limits (429), Discord 5xx and network blips."""
+    for attempt in range(1, tries + 1):
         try:
             with urllib.request.urlopen(req, timeout=20) as resp:
                 if resp.status not in (200, 204):
                     raise RuntimeError(f"Discord returned HTTP {resp.status}")
+                return
         except urllib.error.HTTPError as exc:
+            if attempt < tries and (exc.code == 429 or exc.code >= 500):
+                wait = 2.0 * attempt
+                if exc.code == 429:
+                    try:
+                        wait = float(json.loads(exc.read() or b"{}").get("retry_after", wait))
+                    except (ValueError, AttributeError):
+                        pass
+                sleep(min(max(wait, 0.5), 30))
+                continue
             raise RuntimeError(f"Discord post failed (HTTP {exc.code})") from exc
+        except urllib.error.URLError as exc:
+            if attempt < tries:
+                sleep(2.0 * attempt)
+                continue
+            raise RuntimeError(f"Discord post failed (network: {exc.reason})") from exc
 
 
 def main() -> int:
