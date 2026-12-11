@@ -26,7 +26,7 @@ to Discord as red embeds with TradingView links.
 | `taz_run.py` | Runs a scan (plus news and calendar if asked), skips items already posted, posts only new ones, and writes a heartbeat to `.state/last_run.json` |
 | `health.py` | Reads the heartbeat and says whether the scheduled runs are happening and working; exits 1 when something needs a look |
 | `replay_scanner.py` | Replays the daily scanner over past candles with no lookahead and scores the 1, 3 and 5 day moves after each signal |
-| `tests/` | Offline tests (`python -m pytest tests -q`), also run on every pull request |
+| `tests/` | Offline tests (`pytest tests -q`), also run on every pull request |
 | `requirements.txt` | Pinned Python deps |
 
 ## Setup
@@ -35,7 +35,7 @@ to Discord as red embeds with TradingView links.
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/pip install pytest numpy        # only for the tests
-.venv/bin/python -m pytest tests -q       # offline, no keys
+.venv/bin/pytest tests -q                 # offline, no keys (not python -m pytest)
 ```
 
 **Credentials are never stored in this repo.** Finnhub (`custom.finnhub`) and the

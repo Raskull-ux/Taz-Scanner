@@ -18,4 +18,6 @@ jobs:
           python-version: "3.12"
       # yfinance is stubbed in the tests, so they run offline with no keys
       - run: pip install pandas numpy pytest
-      - run: python -m pytest tests -q
+      # plain pytest, not python -m pytest: -m puts the repo folder first on the path,
+      # and this repo's calendar.py then hides the stdlib module pytest itself imports
+      - run: pytest tests -q
