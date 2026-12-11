@@ -138,10 +138,10 @@ def main() -> int:
         print(f"[info] {len(events)} earnings events, {len(new_events)} new",
               file=sys.stderr)
 
-    save_seen(seen)
-
     combined = {"signals": new_signals, "news": new_news, "events": new_events}
     if not (new_signals or new_news or new_events):
+        if not args.dry_run:
+            save_seen(seen)  # still prunes old entries
         print("[info] nothing new — skipping Discord post", file=sys.stderr)
         return 0
 
@@ -154,6 +154,13 @@ def main() -> int:
                        text=True, timeout=300)
     sys.stdout.write(p.stdout)
     sys.stderr.write(p.stderr)
+    # Only remember items once they really reached Discord. A dry run or a
+    # failed post leaves them unseen, so the next run delivers them.
+    if p.returncode == 0 and not args.dry_run:
+        save_seen(seen)
+    elif p.returncode != 0:
+        print("[warn] Discord post failed; items stay unseen and will be retried",
+              file=sys.stderr)
     return p.returncode
 
 
