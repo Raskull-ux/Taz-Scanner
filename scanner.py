@@ -56,6 +56,7 @@ TOUCH_TOL = 0.0025         # 0.25% of price counts as touching the SMA
 AWAY_TOL = 0.005           # SMA must be >0.5% outside the bar range to be "away"
 VOL_LOOKBACK = 20          # bars for average volume
 VOL_MULTIPLE = 2.0         # volume >= 2x average = spike
+MIN_DATA_SHARE = 0.5       # fewer tickers than this with data = the data source failed
 
 
 # --------------------------------------------------------------------------- #
@@ -256,6 +257,12 @@ def detect(df: pd.DataFrame, symbol: str, timeframe: str) -> list[dict]:
 # --------------------------------------------------------------------------- #
 # main
 # --------------------------------------------------------------------------- #
+def data_ok(got: int, total: int) -> bool:
+    """yfinance fails quietly (rate limits, outages): every ticker just comes back empty.
+    That used to look exactly like a calm market with zero signals."""
+    return total == 0 or got >= MIN_DATA_SHARE * total
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="taz-scanner bearish signal scan")
     ap.add_argument("--timeframe", choices=sorted(TIMEFRAMES), required=True)
@@ -276,9 +283,11 @@ def main() -> int:
 
     cfg = TIMEFRAMES[args.timeframe]
     all_signals: list[dict] = []
+    got = 0
     for i in range(0, len(symbols), 60):
         batch = symbols[i:i + 60]
         frames = fetch_batch(batch, cfg["interval"], cfg["period"])
+        got += len(frames)
         for sym, df in frames.items():
             try:
                 if cfg.get("resample"):
@@ -292,7 +301,11 @@ def main() -> int:
 
     print(json.dumps(all_signals, indent=1))
     print(f"[info] {len(all_signals)} signals from {len(symbols)} tickers "
-          f"({args.timeframe})", file=sys.stderr)
+          f"({args.timeframe}); data for {got} of {len(symbols)}", file=sys.stderr)
+    if not data_ok(got, len(symbols)):
+        print(f"[error] only {got} of {len(symbols)} tickers returned data; "
+              f"the data source probably failed", file=sys.stderr)
+        return 2
     return 0
 
 

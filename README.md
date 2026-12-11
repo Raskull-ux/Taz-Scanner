@@ -23,6 +23,10 @@ to Discord as red embeds with TradingView links.
 | `news.py` | Finnhub general market news from the last 60 minutes; prints JSON |
 | `calendar.py` | Finnhub earnings calendar for today + tomorrow, filtered to the universe; prints JSON |
 | `discord_post.py` | Formats scanner/news/calendar JSON as Discord embeds and posts them via webhook |
+| `taz_run.py` | Runs a scan (plus news and calendar if asked), skips items already posted, posts only new ones, and writes a heartbeat to `.state/last_run.json` |
+| `health.py` | Reads the heartbeat and says whether the scheduled runs are happening and working; exits 1 when something needs a look |
+| `replay_scanner.py` | Replays the daily scanner over past candles with no lookahead and scores the 1, 3 and 5 day moves after each signal |
+| `tests/` | Offline tests (`python -m pytest tests -q`), also run on every pull request |
 | `requirements.txt` | Pinned Python deps |
 
 ## Setup
@@ -30,6 +34,8 @@ to Discord as red embeds with TradingView links.
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+.venv/bin/pip install pytest numpy        # only for the tests
+.venv/bin/python -m pytest tests -q       # offline, no keys
 ```
 
 **Credentials are never stored in this repo.** Finnhub (`custom.finnhub`) and the
@@ -60,6 +66,40 @@ print a `[skip]` message and exit 0 — they never crash and never log keys.
 .venv/bin/python scanner.py --timeframe daily | .venv/bin/python discord_post.py --webhook-id $DISCORD_WEBHOOK_ID --dry-run
 .venv/bin/python scanner.py --timeframe daily | .venv/bin/python discord_post.py --webhook-id $DISCORD_WEBHOOK_ID
 ```
+
+## The normal way to run it
+
+`taz_run.py` is the one command a scheduler should call. It dedupes, posts only new items,
+and only marks items as posted once Discord accepted them.
+
+```bash
+.venv/bin/python taz_run.py --timeframe hourly --news-minutes 70
+.venv/bin/python taz_run.py --timeframe daily --calendar
+.venv/bin/python taz_run.py --timeframe daily --dry-run   # print, post nothing, remember nothing
+```
+
+## Knowing it is still working
+
+A scanner that stops can look exactly like a quiet market. Since Dec 11, 2026:
+
+- `scanner.py` exits 2 when fewer than half the tickers returned any data (yfinance outage or
+  rate limit), instead of printing zero signals as if nothing happened.
+- `taz_run.py` records every problem (a feed that crashed or timed out, a `[skip]` for a
+  missing credential, a failed Discord post) in `.state/last_run.json` and exits 1.
+- `health.py` flags a run with problems, no good daily run since the last weekday close
+  (checked 3 hours after 4:15 PM ET), and no good hourly run in 90 minutes during market hours.
+  Schedule it once in the evening and have the scheduler tell you when it exits 1.
+  Market holidays are not built in, so a holiday with no runs can raise a false alarm.
+
+## Checking the signals against history
+
+```bash
+.venv/bin/python replay_scanner.py --limit 30 --out replay_summary.md   # 2 years, first 30 tickers
+.venv/bin/python replay_scanner.py --csv my_daily_bars.csv               # your own data, no network
+```
+
+For each signal type it reports how often the stock moved the signal's way after 1, 3 and 5
+days, and the average move in that direction. It measures the stock, not an options trade.
 
 ## Suggested schedule
 
